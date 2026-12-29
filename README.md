@@ -4,7 +4,7 @@ Jogo 3D de navegador em que todo mundo é agente secreto disfarçado de pombo. D
 
 ## Como rodar
 
-O jogo inteiro está em `index.html`, sem instalação. Abra o arquivo em um navegador com WebGL2. A única coisa que vem de fora são as fontes do Google; sem internet, ele usa as do sistema.
+O jogo inteiro está em `index.html`, sem instalação. Abra em um navegador com WebGL2.
 
 ## Modos
 
@@ -28,4 +28,14 @@ Mapas: Telhado e Praça.
 
 ## Jogar online
 
-As salas online usam o recurso de sala dos artefatos do Claude, então **só funcionam na versão publicada lá**. Fora do Claude, funciona o treino contra bots.
+1. Uma pessoa toca em **Criar sala** e manda o link da sala.
+2. As outras abrem o link, põem o nome e tocam em **Entrar**. Não precisa de conta.
+
+Os aparelhos se conectam direto entre si (WebRTC, com a biblioteca [PeerJS](https://peerjs.com)). O servidor público gratuito da PeerJS só apresenta um ao outro. A partida roda no aparelho de quem criou a sala: se essa pessoa fechar a página, o jogo acaba para todos.
+
+Se não conectar, tentem no mesmo Wi-Fi. Algumas redes, principalmente 4G, bloqueiam conexão direta.
+
+## Arquivos
+
+- `index.html`: o jogo inteiro
+- `peerjs.min.js`: PeerJS 1.3.2, licença MIT (`peerjs.LICENSE.txt`)

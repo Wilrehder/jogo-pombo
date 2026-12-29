@@ -49,6 +49,7 @@ ul.pl span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   <h1>Pombo Infiltrado</h1>
   <p style="margin:0">Todo mundo é agente secreto disfarçado de pombo, e todo mundo está armado. Descubra quem é jogador antes que descubram você.</p>
   <label>Seu nome<input id="name" maxlength="14" autocomplete="off" placeholder="Ex.: Pombão"></label>
+  <p id="invite" style="margin:0;font-weight:800;color:var(--red)" hidden></p>
   <button class="red" id="create" disabled>Criar sala</button>
   <div class="join"><input id="code" maxlength="4" autocomplete="off" aria-label="Código da sala" placeholder="Código da sala"><button id="join" disabled>Entrar</button></div>
   <div id="open" class="col"></div>
@@ -62,8 +63,9 @@ ul.pl span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 <section class="screen" id="lobby" hidden>
  <div class="panel col">
   <h2>Sala</h2><div class="big code" id="lcode"></div>
-  <p class="note">Quem abrir esta mesma página entra com o código ou tocando na sala da lista.</p>
+  <p class="note">Quem abrir esta mesma página entra com este código.</p>
   <claude-share hidden><button class="yel" style="width:100%">Convidar pessoas</button></claude-share>
+  <button class="yel" id="share" hidden>Mandar o link da sala</button>
   <ul class="pl" id="lpl"></ul>
   <p class="note" id="lmode"></p>
   <div class="two" id="opts">
@@ -563,8 +565,31 @@ function events(){if(!Array.isArray(S.ev))return;const my=myEnt?myEnt.s:-1;for(c
 
 /* ===================== REDE ===================== */
 let room=null,lobbyOff=null;
+/* Fora do Claude (site próprio): conexão direta entre os aparelhos com PeerJS.
+   Quem cria a sala recebe todos; cada convidado fala só com ele. Mesma "cara" da sala do Claude. */
+const PID='pombo-infiltrado-v1-',P2P=!window.claude;
+async function p2pLobby(){
+ if(!window.RTCPeerConnection)return null;
+ if(!window.Peer)await new Promise((ok,no)=>{const e=document.createElement('script');e.src='peerjs.min.js';e.onload=ok;e.onerror=no;document.head.append(e)});
+ const ice={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:['turn:eu-0.turn.peerjs.com:3478','turn:us-0.turn.peerjs.com:3478'],username:'peerjs',credential:'peerjsp'}],sdpSemantics:'unified-plan'};
+ return{onPeers:()=>()=>{},presence:async()=>{},join:(name,host)=>new Promise((ok,no)=>{
+  const id=PID+name.slice(6)+(host?'':'-'+Math.random().toString(36).slice(2,10)),peer=new window.Peer(id,{config:ice,debug:0}),C=new Map();let my={},seq=0,dirty=true,last=0,gone=false,done=false,onDead=[];
+  const err=c=>{if(done)return;done=true;clearTimeout(to);gone=true;peer.destroy();no(Object.assign(new Error(c),{code:c}))},to=setTimeout(()=>err('timeout'),20000);
+  const api={peers:()=>[{peer:id,sameTab:true,presence:my},...[...C.values()].filter(c=>c.p).map(c=>({peer:c.id,sameTab:false,presence:c.p}))],
+   onPeers:(f,d)=>{onDead.push(d);return()=>{onDead=[]}},presence:async p=>{my={...my};for(const k in p)p[k]===null||p[k]===undefined?delete my[k]:my[k]=p[k];dirty=true},
+   leave:async()=>{gone=true;clearInterval(iv);for(const c of C.values())try{c.c.send({bye:1})}catch{}setTimeout(()=>peer.destroy(),150)}};
+  const ready=()=>{if(!done){done=true;clearTimeout(to);ok(api)}};
+  const wire=c=>{const o={id:c.peer,c,p:null,q:0,t:Date.now()};c.on('open',()=>{if(host&&C.size>=11){c.close();return}C.set(c.peer,o);dirty=true;if(!host)ready()});
+   c.on('data',m=>{if(!m||typeof m!=='object')return;o.t=Date.now();if(m.bye){C.delete(c.peer);return}if(num(m.q)>o.q&&m.p&&typeof m.p==='object'){o.q=m.q;o.p=m.p}}); // chegou fora de ordem? fica o mais novo
+   c.on('close',()=>C.delete(c.peer));c.on('error',()=>{})};
+  const iv=setInterval(()=>{const n=Date.now();for(const[k,o]of C)if(n-o.t>9000){try{o.c.close()}catch{}C.delete(k)}if(!dirty&&n-last<900)return;dirty=false;last=n;seq++;for(const o of C.values())if(o.c.open&&(!o.c.dataChannel||o.c.dataChannel.bufferedAmount<60000))try{o.c.send({q:seq,p:my})}catch{}},40);
+  peer.on('open',()=>{if(host)ready();else if(!C.size&&!done)wire(peer.connect(PID+name.slice(6),{reliable:false,serialization:'json'}))});
+  if(host)peer.on('connection',wire);
+  peer.on('disconnected',()=>{if(!gone)setTimeout(()=>{if(!gone&&!peer.destroyed&&peer.disconnected)try{peer.reconnect()}catch{}},1500)}); // o servidor de encontro caiu: a partida segue, só volta a aceitar gente nova
+  peer.on('error',e=>{const t=e&&e.type;if(!done)err(t||'erro');else if(peer.destroyed&&!gone&&!C.size)onDead.forEach(f=>f&&f())})})}}
 async function connect(){
- try{room=window.claude?await claude.use('room'):null}catch{room=null}
+ try{room=window.claude?await claude.use('room'):await p2pLobby()}catch{room=null}
+ if(room&&P2P){$('share').hidden=false;const c=location.hash.slice(1).toLowerCase();if(/^[a-z]{4}$/.test(c)){$('code').value=c;$('invite').hidden=false;$('invite').textContent='Você foi chamado para a sala '+c.toUpperCase()+'. Ponha seu nome e toque em Entrar.'}}
  if(!room){$('netmsg').textContent='O modo online não está disponível nesta visualização. O treino solo funciona normalmente.';return}
  $('netmsg').textContent='Online pronto. De 2 a 8 jogadores.';$('create').disabled=$('join').disabled=false;
  lobbyOff=room.onPeers(c=>{const o=$('open');o.textContent='';let n=0;for(const p of c.peers){const s=p.presence&&p.presence.sala;if(p.sameTab||!s||!/^[a-z]{4}$/.test(s.c)||n++>3)continue;
@@ -574,14 +599,14 @@ function fail(m){$('err').textContent=m;$('err').hidden=!m}
 let code='',lost=0,busy=false;
 async function enter(c,host){
  if(busy)return;saveName();fail('');busy=true;code=c;
- try{const r=await room.join('pombo-'+c);let dead=false;const un=r.onPeers(()=>{},()=>{dead=true});
+ try{const r=await room.join('pombo-'+c,host);let dead=false;const un=r.onPeers(()=>{},()=>{dead=true});
   await r.presence({n:myName,h:null});
   const id=()=>(r.peers().find(p=>p.sameTab)||{}).peer;for(let i=0;i<50&&!id();i++)await new Promise(f=>setTimeout(f,100));
   net={me:id(),peers:()=>r.peers(),set:p=>{r.presence(p).catch(()=>{})},dead:()=>dead,leave(){un();r.leave().catch(()=>{});room.presence({sala:null}).catch(()=>{})}};
   if(!net.me)throw 0;
   reset();if(host)hostNew('');else{S=null;lost=0}
   show('lobby');$('lcode').textContent=c.toUpperCase()}
- catch(e){if(net)net.leave();net=null;fail(e&&e.code==='not_permitted'?'Sua conta não pode entrar em salas nesta página.':'Não deu para entrar na sala. Tente de novo.')}
+ catch(e){if(net)net.leave();net=null;fail(e&&e.code==='not_permitted'?'Sua conta não pode entrar em salas nesta página.':e&&e.code==='peer-unavailable'?'Sala não encontrada. Confira o código e se o dono está com o jogo aberto.':e&&e.code==='timeout'&&!host?'Os aparelhos não conseguiram se conectar. Tentem os dois no mesmo Wi-Fi.':'Não deu para entrar na sala. Tente de novo.')}
  busy=false}
 function solo(k){saveName();fail('');let pr={};net={me:'eu',solo:true,peers:()=>[{peer:'eu',presence:pr}],set:p=>{pr=p},dead:()=>false,leave(){}};reset();hostNew(k);hostStart()}
 const DEFP={i:'',n:'',s:0,b:0,v:0,a:0,t:0,r:0,g:0,c:0,x:0,k:0,l:0,lk:'',e:0,q:0,z:0,o:0,w:0,u:0,f:0,y:0,hp:0,wp:'rv',tm:0};
@@ -1011,6 +1036,7 @@ function findAim(vs,skip,d0,R0=30){ // mira assistida: trava no pombo visível m
 function show(id){for(const s of['menu','lobby','hud','end'])$(s).hidden=s!==id&&!(id==='end'&&s==='hud')}
 function saveName(){myName=$('name').value.trim().slice(0,14)||'Pombo '+(R(90)+10|0);$('name').value=myName;try{localStorage.setItem('pombo-nome',myName)}catch{}}
 try{$('name').value=localStorage.getItem('pombo-nome')||''}catch{}
+$('share').onclick=async()=>{const u=location.href.split('#')[0]+'#'+code,b=$('share');try{if(navigator.share&&touch)await navigator.share({title:'Pombo Infiltrado',text:'Entra na minha sala do Pombo Infiltrado. Código: '+code.toUpperCase(),url:u});else{await navigator.clipboard.writeText(u);b.textContent='Link copiado';setTimeout(()=>b.textContent='Mandar o link da sala',2000)}}catch(e){if(!e||e.name!=='AbortError')b.textContent=u}};
 $('create').onclick=()=>enter([...Array(4)].map(()=>'abcdefghjkmnpqrstuvwxyz'[R(23)|0]).join(''),true);
 $('join').onclick=()=>{const c=$('code').value.trim().toLowerCase();/^[a-z]{4}$/.test(c)?enter(c,false):fail('O código da sala tem 4 letras.')};
 $('soloA').onclick=()=>solo('A');$('soloR').onclick=()=>solo('R');$('soloT').onclick=()=>solo('T');$('soloE').onclick=()=>solo('E');$('mode').onchange=()=>{if(H)S.md=$('mode').value};$('map').onchange=()=>{if(H)S.mp=$('map').value};
